@@ -80,6 +80,7 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::instance_management::duplicate_instance,
             commands::instance_management::get_instance_settings,
             commands::instance_management::update_instance_settings,
+            commands::instance_management::upgrade_loader,
             commands::instance_management::pick_java_executable,
             commands::modpacks::search_modpacks,
             commands::modpacks::get_modpack,

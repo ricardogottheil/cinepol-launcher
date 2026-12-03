@@ -60,3 +60,4 @@ pub mod update_instance_settings;
 pub mod update_mod;
 pub mod update_modpack;
 pub mod update_packwiz;
+pub mod upgrade_loader;

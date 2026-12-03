@@ -308,6 +308,14 @@ fn commands(cfg: &Config) -> Vec<CommandSpec> {
             ],
             InstanceSettingsDto::name(cfg),
         ),
+        command(
+            "upgrade_loader",
+            vec![
+                ("instanceId", string()),
+                ("requirements", format!("{}[]", string())),
+            ],
+            InstanceDto::name(cfg),
+        ),
         command("pick_java_executable", vec![], "string | null".to_owned()),
         command(
             "search_modpacks",
@@ -664,6 +672,7 @@ mod tests {
             "duplicate_instance",
             "get_instance_settings",
             "update_instance_settings",
+            "upgrade_loader",
             "pick_java_executable",
             "search_modpacks",
             "get_modpack",

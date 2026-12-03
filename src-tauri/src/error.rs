@@ -33,6 +33,7 @@ use launcher_core::application::update_curseforge::UpdateCurseForgeError;
 use launcher_core::application::update_instance_settings::UpdateInstanceSettingsError;
 use launcher_core::application::update_modpack::UpdateModpackError;
 use launcher_core::application::update_packwiz::UpdatePackwizError;
+use launcher_core::application::upgrade_loader::UpgradeLoaderError;
 use launcher_core::domain::account::AccountRepositoryError;
 use launcher_core::domain::account::AuthError;
 use launcher_core::domain::instance::InstanceRepositoryError;
@@ -306,6 +307,19 @@ fn loader_code(error: &LoaderInstallError) -> ErrorCode {
         | LoaderInstallError::ProcessorFailed(_)
         | LoaderInstallError::OutputMismatch(_) => ErrorCode::Internal,
         LoaderInstallError::Cancelled => ErrorCode::Cancelled,
+    }
+}
+
+impl From<UpgradeLoaderError> for AppError {
+    fn from(error: UpgradeLoaderError) -> Self {
+        let message = error.to_string();
+        let code = match error {
+            UpgradeLoaderError::Instance(instance) => instance_code(&instance),
+            UpgradeLoaderError::Releases(releases) => return Self::from(releases),
+            UpgradeLoaderError::NoLoaderVersion(_) => ErrorCode::NoModLoader,
+            UpgradeLoaderError::NoCompatibleRelease { .. } => ErrorCode::LoaderUnavailable,
+        };
+        Self::new(code, message)
     }
 }
 

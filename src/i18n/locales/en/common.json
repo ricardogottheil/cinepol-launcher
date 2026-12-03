@@ -149,6 +149,7 @@
     "manual_download": "This mod, or one it needs, can only be downloaded from CurseForge",
     "mod_backup_kept": "The update failed and the previous version could not be put back. A copy was kept in the launcher's temporary folder",
     "report_rejected": "pastes.dev refused the report; copy it as text instead",
+    "loader_mismatch": "Some mods need another version of the mod loader",
     "catalog_not_configured": "This build cannot use that modpack catalog",
     "invalid_skin": "The image must be a 64×64 or 64×32 PNG",
     "skin_rejected": "Minecraft refused this skin",

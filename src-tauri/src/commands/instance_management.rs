@@ -17,7 +17,9 @@ use launcher_core::application::update_instance_settings::{
     InstanceSettingsChange, JavaChoice, UpdateInstanceSettingsDeps,
     update_instance_settings as update,
 };
-use launcher_core::domain::instance::{InstanceRepository, JavaSelection};
+use launcher_core::application::upgrade_loader::{UpgradeLoaderDeps, upgrade_loader as upgrade};
+use launcher_core::domain::instance::{InstanceId, InstanceRepository, JavaSelection};
+use launcher_core::domain::loader::{LoaderKind, LoaderMetadata, LoaderRequirement};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
@@ -144,4 +146,56 @@ fn hold<'a>(
                 format!("{id} is busy (running, installing, updating or exporting)"),
             )
         })
+}
+
+/// Moves the instance to the newest stable release of its loader that its
+/// mods accept: the enabled jars in `mods/` and `requirements` (from a
+/// `loader_mismatch` error, e.g. `>=0.19.5`). The next launch installs it.
+#[tauri::command]
+pub async fn upgrade_loader(
+    state: State<'_, AppState>,
+    instance_id: String,
+    requirements: Vec<String>,
+) -> Result<InstanceDto, AppError> {
+    let id = parse_instance_id(&instance_id)?;
+    let requirements = requirements
+        .iter()
+        .map(|text| {
+            LoaderRequirement::from_text(text)
+                .ok_or_else(|| AppError::invalid_input(format!("unreadable requirement {text:?}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let kind = state.instances.get(&id).await?.loader.kind();
+    let instance = match kind {
+        LoaderKind::Fabric => {
+            upgrade_with(&state, &id, &state.fabric_releases, &requirements).await
+        }
+        LoaderKind::Quilt => upgrade_with(&state, &id, &state.quilt_releases, &requirements).await,
+        LoaderKind::Forge => upgrade_with(&state, &id, &state.forge_releases, &requirements).await,
+        LoaderKind::NeoForge => {
+            upgrade_with(&state, &id, &state.neoforge_releases, &requirements).await
+        }
+        LoaderKind::Vanilla => {
+            return Err(AppError::new(
+                ErrorCode::NoModLoader,
+                "a vanilla instance has no loader to upgrade",
+            ));
+        }
+    }?;
+    Ok(InstanceDto::from(&instance))
+}
+
+async fn upgrade_with<L: LoaderMetadata>(
+    state: &AppState,
+    id: &InstanceId,
+    releases: &L,
+    requirements: &[LoaderRequirement],
+) -> Result<launcher_core::domain::instance::Instance, AppError> {
+    let deps = UpgradeLoaderDeps {
+        instances: &state.instances,
+        releases,
+        jars: &state.mod_jars,
+        paths: &state.paths,
+    };
+    Ok(upgrade(&deps, id, requirements).await?)
 }

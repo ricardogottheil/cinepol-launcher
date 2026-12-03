@@ -410,6 +410,7 @@ export interface Commands {
   duplicate_instance: { args: { instanceId: string; name: string }; result: InstanceDto };
   get_instance_settings: { args: { instanceId: string }; result: InstanceSettingsDto };
   update_instance_settings: { args: { instanceId: string; settings: InstanceSettingsDto }; result: InstanceSettingsDto };
+  upgrade_loader: { args: { instanceId: string; requirements: string[] }; result: InstanceDto };
   pick_java_executable: { args: Record<string, never>; result: string | null };
   search_modpacks: { args: { source: string | null; query: string; gameVersion: string | null; loader: string | null; page: number; pageSize: number }; result: ModpackPageDto };
   get_modpack: { args: { source: string | null; project: string }; result: ModpackDetailsDto };

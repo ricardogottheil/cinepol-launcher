@@ -28,6 +28,7 @@ import type {
   JavaKindDto,
   LatencyStatsDto,
   LaunchOutcomeDto,
+  LoaderMismatchDetails,
   LoaderReleaseDto,
   LogLevelDto,
   LogLineDto,
@@ -97,6 +98,7 @@ export type {
   JavaKindDto,
   LatencyStatsDto,
   LaunchOutcomeDto,
+  LoaderMismatchDetails,
   LoaderReleaseDto,
   LogLevelDto,
   LogLineDto,
@@ -178,6 +180,7 @@ const BACKEND_CODES = {
   manual_download: true,
   mod_backup_kept: true,
   report_rejected: true,
+  loader_mismatch: true,
   internal: true,
 } as const satisfies Record<ErrorCode, true>;
 
@@ -190,18 +193,22 @@ export class IpcError extends Error {
    * Named apart because `Error.cause` already exists and holds any value.
    */
   readonly causeCode: ClientErrorCode | undefined;
+  /** With `loader_mismatch`: the loader and the mods that need another version of it. */
+  readonly loader: LoaderMismatchDetails | undefined;
 
   constructor(
     code: ClientErrorCode,
     message: string,
     details?: string,
     causeCode?: ClientErrorCode,
+    loader?: LoaderMismatchDetails,
   ) {
     super(message);
     this.name = "IpcError";
     this.code = code;
     this.details = details;
     this.causeCode = causeCode;
+    this.loader = loader;
   }
 }
 
@@ -223,7 +230,7 @@ export function toIpcError(error: unknown): IpcError {
       error.cause !== undefined && Object.hasOwn(BACKEND_CODES, error.cause)
         ? error.cause
         : undefined;
-    return new IpcError(error.code, error.message, error.details, cause);
+    return new IpcError(error.code, error.message, error.details, cause, error.loader);
   }
   return new IpcError("internal", error instanceof Error ? error.message : String(error));
 }
@@ -535,6 +542,15 @@ export function updateInstanceSettings(
   settings: InstanceSettingsDto,
 ): Promise<InstanceSettingsDto> {
   return call("update_instance_settings", { instanceId, settings });
+}
+
+/**
+ * Moves the instance to the newest stable loader release its mods accept,
+ * given the requirements of a `loader_mismatch` error; the next launch
+ * installs it.
+ */
+export function upgradeLoader(instanceId: string, requirements: string[]): Promise<InstanceDto> {
+  return call("upgrade_loader", { instanceId, requirements });
 }
 
 /** Asks for a Java executable; `null` when the picker is closed. */
