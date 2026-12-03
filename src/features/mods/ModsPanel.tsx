@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/Button";
 import { type InstanceDto, toIpcError } from "../../ipc/client";
+import { LoaderMismatchNotice } from "../instances/LoaderMismatchNotice";
 import { ProgressMeter } from "../instances/ProgressMeter";
 import { InstalledMods } from "./InstalledMods";
 import { ModBrowser } from "./ModBrowser";
@@ -107,7 +108,11 @@ export function ModJobStatus({ jobs }: { jobs: ModJobState }) {
   }
   if (writer.isError) {
     // Cancelling is the player's own choice, not a failure to report.
-    if (toIpcError(writer.error).code === "cancelled") return null;
+    const failure = toIpcError(writer.error);
+    if (failure.code === "cancelled") return null;
+    if (failure.loader) {
+      return <LoaderMismatchNotice details={failure.loader} onUpgraded={() => writer.reset()} />;
+    }
     return (
       <p role="alert" className="m-0 text-[0.875rem] text-stale">
         {modErrorText(t, writer.error)}

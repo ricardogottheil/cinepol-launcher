@@ -147,6 +147,8 @@ pub struct AppError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LoaderMismatchDetails {
+    /// The instance whose loader it is.
+    pub instance_id: String,
     /// `fabric` or `quilt`.
     pub loader: String,
     pub current: String,
@@ -165,6 +167,7 @@ impl From<&LoaderMismatch> for AppError {
     fn from(mismatch: &LoaderMismatch) -> Self {
         let mut error = Self::new(ErrorCode::LoaderMismatch, mismatch.to_string());
         error.loader = Some(Box::new(LoaderMismatchDetails {
+            instance_id: mismatch.instance.to_string(),
             loader: mismatch.kind.id().to_owned(),
             current: mismatch.current.to_string(),
             mods: mismatch
@@ -1156,6 +1159,7 @@ mod tests {
         use launcher_core::domain::loader::{LoaderKind, LoaderRequirement, LoaderVersion};
         use launcher_core::domain::mods::UnmetLoaderNeed;
         let mismatch = LoaderMismatch {
+            instance: launcher_core::domain::instance::InstanceId::parse("cinepol").unwrap(),
             kind: LoaderKind::Fabric,
             current: LoaderVersion::parse("0.19.3").unwrap(),
             unmet: vec![UnmetLoaderNeed {
@@ -1169,6 +1173,7 @@ mod tests {
         ] {
             let json = serde_json::to_value(&error).unwrap();
             assert_eq!(json["code"], "loader_mismatch");
+            assert_eq!(json["loader"]["instanceId"], "cinepol");
             assert_eq!(json["loader"]["loader"], "fabric");
             assert_eq!(json["loader"]["current"], "0.19.3");
             assert_eq!(json["loader"]["mods"][0]["title"], "Architectury");

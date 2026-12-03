@@ -7,6 +7,7 @@ import {
   installInstance,
   killInstance,
   type LaunchOutcomeDto,
+  type LoaderMismatchDetails,
   type LogLineDto,
   launchInstance,
   type ProgressEvent,
@@ -50,6 +51,8 @@ export interface InstanceActivity {
   activity: Activity;
   logs: LogLineDto[];
   error: ClientErrorCode | null;
+  /** With a `loader_mismatch` error: the loader and the mods that need another version of it. */
+  loaderMismatch?: LoaderMismatchDetails | null;
   lastExit: LaunchOutcomeDto | null;
   /** Counts finished modpack updates, so pages can refresh what an update changed. */
   updates?: number;
@@ -74,6 +77,8 @@ interface ActivityState {
   exportPack: (instanceId: string) => Promise<void>;
   /** Joins `server` (a community server's address), or the main one. */
   playCinepol: (server?: string) => Promise<LaunchOutcomeDto | null>;
+  /** Clears the loader mismatch reported for `instanceId` once its loader moved. */
+  clearLoaderMismatch: (instanceId: string) => void;
 }
 
 const IDLE: InstanceActivity = {
@@ -85,19 +90,29 @@ const IDLE: InstanceActivity = {
 
 /** Client-only state of installs and running games, kept across page changes. */
 export const useActivityStore = create<ActivityState>((set, get) => {
+  // A new error, or none, replaces the loader details of the previous one.
   const update = (instanceId: string, patch: Partial<InstanceActivity>) =>
     set((state) => ({
       byInstance: {
         ...state.byInstance,
-        [instanceId]: { ...(state.byInstance[instanceId] ?? IDLE), ...patch },
+        [instanceId]: {
+          ...(state.byInstance[instanceId] ?? IDLE),
+          ...("error" in patch ? { loaderMismatch: null } : {}),
+          ...patch,
+        },
       },
     }));
 
   // A cancel is the player's own choice: say so briefly instead of leaving an error behind.
   const fail = (instanceId: string, error: unknown) => {
-    const code = toIpcError(error).code;
+    const failure = toIpcError(error);
+    const code = failure.code;
     if (code === "cancelled") toast("errors.cancelled");
-    update(instanceId, { activity: { kind: "idle" }, error: code === "cancelled" ? null : code });
+    update(instanceId, {
+      activity: { kind: "idle" },
+      error: code === "cancelled" ? null : code,
+      loaderMismatch: failure.loader ?? null,
+    });
   };
 
   const install = async (instanceId: string): Promise<InstallSummaryDto | null> => {
@@ -299,7 +314,28 @@ export const useActivityStore = create<ActivityState>((set, get) => {
     }
   };
 
-  return { byInstance: {}, install, play, stop, updatePack, exportPack, playCinepol };
+  const clearLoaderMismatch = (instanceId: string) =>
+    set((state) => ({
+      byInstance: Object.fromEntries(
+        Object.entries(state.byInstance).map(([key, session]) => [
+          key,
+          session.loaderMismatch?.instanceId === instanceId
+            ? { ...session, error: null, loaderMismatch: null }
+            : session,
+        ]),
+      ),
+    }));
+
+  return {
+    byInstance: {},
+    install,
+    play,
+    stop,
+    updatePack,
+    exportPack,
+    playCinepol,
+    clearLoaderMismatch,
+  };
 });
 
 export function useInstanceActivity(instanceId: string): InstanceActivity {

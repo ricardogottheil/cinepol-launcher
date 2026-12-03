@@ -3,6 +3,7 @@ import { Button } from "../../components/ui/Button";
 import type { InstanceDto } from "../../ipc/client";
 import { useActivityStore } from "./activityStore";
 import { CrashNotice } from "./CrashNotice";
+import { LoaderMismatchNotice } from "./LoaderMismatchNotice";
 import { ProgressMeter } from "./ProgressMeter";
 import type { InstanceSession } from "./useInstanceSession";
 
@@ -73,9 +74,16 @@ export function InstanceStatus({
 }) {
   const { t } = useTranslation();
   const { error, activity, lastExit, logs } = session;
+  const clearLoaderMismatch = useActivityStore((state) => state.clearLoaderMismatch);
+  const mismatch = error === "loader_mismatch" ? session.loaderMismatch : null;
   return (
     <div role="status" className="text-[0.875rem] empty:hidden">
-      {error ? (
+      {mismatch ? (
+        <LoaderMismatchNotice
+          details={mismatch}
+          onUpgraded={() => clearLoaderMismatch(mismatch.instanceId)}
+        />
+      ) : error ? (
         <span className="text-stale">{t(`errors.${error}`)}</span>
       ) : activity.kind === "running" ? (
         <span className="text-silk-dim">{t("instances.playing")}</span>

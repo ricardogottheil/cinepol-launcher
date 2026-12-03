@@ -33,6 +33,10 @@ loader?: LoaderMismatchDetails, };
 
 export type LoaderMismatchDetails = { 
 /**
+ * The instance whose loader it is.
+ */
+instanceId: string, 
+/**
  * `fabric` or `quilt`.
  */
 loader: string, current: string, mods: Array<UnmetLoaderNeedDetails>, };

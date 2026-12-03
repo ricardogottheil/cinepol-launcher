@@ -16,12 +16,26 @@ import {
   openInstanceFolder,
   type ServerEditDto,
   updateInstanceSettings,
+  upgradeLoader,
 } from "../../ipc/client";
 
 export const instancesKey = ["instances"] as const;
 
 export function useInstances() {
   return useQuery({ queryKey: instancesKey, queryFn: listInstances });
+}
+
+/**
+ * Moves an instance to the newest stable loader release its mods accept;
+ * `requirements` come from a `loader_mismatch` error.
+ */
+export function useUpgradeLoader() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ instanceId, requirements }: { instanceId: string; requirements: string[] }) =>
+      upgradeLoader(instanceId, requirements),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: instancesKey }),
+  });
 }
 
 export function useGameVersions(includeSnapshots: boolean) {

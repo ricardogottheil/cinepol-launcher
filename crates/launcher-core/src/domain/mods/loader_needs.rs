@@ -6,6 +6,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
+use crate::domain::instance::InstanceId;
 use crate::domain::loader::{LoaderKind, LoaderRequirement, LoaderSpec, LoaderVersion};
 use crate::domain::modpack::PackFileError;
 
@@ -33,6 +34,7 @@ pub struct UnmetLoaderNeed {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{} {current} does not meet {}", .kind.id(), describe(.unmet))]
 pub struct LoaderMismatch {
+    pub instance: InstanceId,
     pub kind: LoaderKind,
     pub current: LoaderVersion,
     pub unmet: Vec<UnmetLoaderNeed>,

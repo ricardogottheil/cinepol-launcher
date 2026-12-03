@@ -24,10 +24,9 @@ use crate::application::loader_check::check_jars;
 use crate::application::mod_inventory::{ModInventory, read_mod_inventory, set_jar_enabled};
 use crate::application::modpack_files::{release_dir, scratch_dir};
 use crate::application::plan_mod_install::plan_mod_install;
-use crate::domain::instance::{InstanceId, InstanceRepository, InstanceRepositoryError};
+use crate::domain::instance::{Instance, InstanceId, InstanceRepository, InstanceRepositoryError};
 use crate::domain::integrity::HashAlgorithm;
 use crate::domain::launch::LauncherPaths;
-use crate::domain::loader::LoaderSpec;
 use crate::domain::modpack::{PackFileError, PackFiles};
 use crate::domain::mods::{
     DISABLED_SUFFIX, InstalledMod, LoaderMismatch, ModEntry, ModFile, ModJarInspector,
@@ -196,7 +195,7 @@ where
         }
         let jars_written = write_jars(
             deps,
-            &instance.loader,
+            &instance,
             &jars,
             &destinations,
             &adopted,
@@ -412,13 +411,13 @@ async fn adoptable<P: PackFiles>(
 }
 
 /// Downloads every jar not `adopted` into `staging`, verified, checks that
-/// the instance's `loader` meets what every jar asks of its version, then
+/// the `instance`'s loader meets what every jar asks of its version, then
 /// moves each to its destination and returns the paths written. When a move
 /// fails, the jars already moved are removed again.
 #[allow(clippy::too_many_arguments)]
 async fn write_jars<I, S, D, F, P, M, J, R>(
     deps: &InstallModDeps<'_, I, S, D, F, P, M, J>,
-    loader: &LoaderSpec,
+    instance: &Instance,
     jars: &[(&PlannedMod, &ModFile)],
     destinations: &[PathBuf],
     adopted: &HashSet<usize>,
@@ -472,7 +471,7 @@ where
             (file.filename.as_str(), path)
         })
         .collect();
-    check_jars(deps.jars, loader, &checked).await?;
+    check_jars(deps.jars, instance, &checked).await?;
 
     let mut placed = Vec::with_capacity(fresh.len());
     for (index, _) in fresh {

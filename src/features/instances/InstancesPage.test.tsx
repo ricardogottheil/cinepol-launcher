@@ -34,6 +34,7 @@ const client = vi.hoisted(() => ({
   openLogsFolder: vi.fn(),
   shareCrashReport: vi.fn(),
   openInstanceFolder: vi.fn(),
+  upgradeLoader: vi.fn(),
 }));
 
 vi.mock("../../ipc/client", async (importOriginal) => ({
@@ -951,6 +952,76 @@ describe("InstancesPage", () => {
       fireEvent.click(within(row).getByRole("button", { name: serverLabels.remove }));
       expect(await within(panel).findByText(esCommon.errors.already_running)).toBeInTheDocument();
     });
+  });
+
+  it("offers to update the loader when mods need a newer one, then plays", async () => {
+    // The reported crash: Architectury needs Fabric Loader >=0.19.5 on 0.19.3.
+    const mismatch = new IpcError(
+      "loader_mismatch",
+      "fabric 0.19.3 does not meet Architectury (>=0.19.5)",
+      undefined,
+      undefined,
+      {
+        instanceId: "survival",
+        loader: "fabric",
+        current: "0.19.3",
+        mods: [{ title: "Architectury", requirement: ">=0.19.5" }],
+      },
+    );
+    client.launchInstance.mockRejectedValueOnce(mismatch).mockResolvedValueOnce(outcome);
+    client.upgradeLoader.mockResolvedValue({
+      ...instance,
+      loader: "fabric",
+      loaderVersion: "0.19.5",
+    });
+    renderAt("/instances/survival");
+    fireEvent.click(await screen.findByRole("button", { name: labels.play }));
+
+    const fabric = labels.loaders.fabric;
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent(
+      labels.loaderMismatch.title.replace("{{loader}}", fabric).replace("{{version}}", "0.19.3"),
+    );
+    expect(notice).toHaveTextContent(
+      labels.loaderMismatch.needs
+        .replace("{{mod}}", "Architectury")
+        .replace("{{loader}}", fabric)
+        .replace("{{requirement}}", ">=0.19.5"),
+    );
+    fireEvent.click(
+      within(notice).getByRole("button", {
+        name: labels.loaderMismatch.upgrade.replace("{{loader}}", fabric),
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(client.upgradeLoader).toHaveBeenCalledWith("survival", [">=0.19.5"]);
+    expect(
+      await screen.findByText(
+        labels.loaderMismatch.upgraded
+          .replace("{{loader}}", fabric)
+          .replace("{{version}}", "0.19.5"),
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: labels.play }));
+    await waitFor(() => expect(client.launchInstance).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the mismatch on screen when no loader release fits", async () => {
+    client.launchInstance.mockRejectedValue(
+      new IpcError("loader_mismatch", "m", undefined, undefined, {
+        instanceId: "survival",
+        loader: "fabric",
+        current: "0.19.3",
+        mods: [{ title: "Architectury", requirement: ">=9.0" }],
+      }),
+    );
+    client.upgradeLoader.mockRejectedValue(new IpcError("loader_unavailable", "none"));
+    renderAt("/instances/survival");
+    fireEvent.click(await screen.findByRole("button", { name: labels.play }));
+    const notice = await screen.findByRole("alert");
+    fireEvent.click(within(notice).getByRole("button"));
+    expect(await within(notice).findByText(esCommon.errors.loader_unavailable)).toBeInTheDocument();
   });
 
   it("reports a crash and opens its report", async () => {

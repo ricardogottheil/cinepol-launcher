@@ -19,6 +19,7 @@ const client = vi.hoisted(() => ({
   updateMod: vi.fn(),
   getModpackCatalogs: vi.fn(),
   openExternal: vi.fn(),
+  upgradeLoader: vi.fn(),
 }));
 
 vi.mock("../../ipc/client", async (importOriginal) => ({
@@ -218,6 +219,52 @@ describe("ModsPanel", () => {
     expect(client.updateMod).toHaveBeenCalledWith("survival", "iris", expect.any(Function));
     fireEvent.click(screen.getByRole("button", { name: labels.cancelInstall }));
     expect(operation.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to update the loader when an updated mod needs a newer one", async () => {
+    client.checkModUpdates.mockResolvedValue({
+      updates: [
+        {
+          project: "iris",
+          title: "Iris Shaders",
+          filename: "iris.jar",
+          current: "1.8.8",
+          versionNumber: "1.9.0",
+        },
+      ],
+      unchecked: [],
+    });
+    client.updateMod.mockImplementation(() => ({
+      operationId: "op",
+      done: Promise.reject(
+        new IpcError("loader_mismatch", "m", undefined, undefined, {
+          instanceId: "survival",
+          loader: "fabric",
+          current: "0.16.5",
+          mods: [{ title: "Iris Shaders", requirement: ">=0.17.0" }],
+        }),
+      ),
+      cancel: vi.fn(async () => true),
+    }));
+    client.upgradeLoader.mockResolvedValue({ ...fabric, loaderVersion: "0.17.2" });
+    renderWithQuery(<Panel />);
+    await screen.findByRole("list", { name: labels.installedLabel });
+    fireEvent.click(screen.getByRole("button", { name: labels.checkUpdates }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: fill(labels.update, { version: "1.9.0" }) }),
+    );
+
+    const mismatch = esCommon.instances.loaderMismatch;
+    const loader = esCommon.instances.loaders.fabric;
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent(
+      fill(mismatch.needs, { mod: "Iris Shaders", loader, requirement: ">=0.17.0" }),
+    );
+    fireEvent.click(
+      within(notice).getByRole("button", { name: fill(mismatch.upgrade, { loader }) }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(client.upgradeLoader).toHaveBeenCalledWith("survival", [">=0.17.0"]);
   });
 
   it("searches for this instance, confirms the dependencies, then installs with progress", async () => {

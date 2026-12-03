@@ -273,6 +273,13 @@
       "forge": "Forge",
       "neoforge": "NeoForge"
     },
+    "loaderMismatch": {
+      "title": "Some mods need another version of {{loader}} (this instance has {{version}}):",
+      "needs": "{{mod}} needs {{loader}} {{requirement}}",
+      "upgrade": "Update {{loader}}",
+      "upgrading": "Updating the loader…",
+      "upgraded": "{{loader}} moved to {{version}}. Try again."
+    },
     "unstable": "{{version}} (not recommended)",
     "forgeNote": "Forge is funded by the ads on its download page, which the launcher skips.",
     "supportForge": "Support Forge",

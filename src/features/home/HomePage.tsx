@@ -15,6 +15,7 @@ import { CINEPOL_SESSION, useActivityStore, useInstanceActivity } from "../insta
 import { CrashNotice } from "../instances/CrashNotice";
 import { splitPlaytime } from "../instances/formatPlaytime";
 import { InstallProgress, InstanceStatus, PlayControl } from "../instances/InstanceActivity";
+import { LoaderMismatchNotice } from "../instances/LoaderMismatchNotice";
 import { ProgressMeter } from "../instances/ProgressMeter";
 import { useInstanceSession } from "../instances/useInstanceSession";
 import { instancesKey, useInstances } from "../instances/useInstances";
@@ -84,8 +85,10 @@ function HomeInstances() {
  */
 function QuickPlay({ recommended }: { recommended: string }) {
   const { t } = useTranslation();
-  const { activity, error, lastExit, logs } = useInstanceActivity(CINEPOL_SESSION);
+  const { activity, error, lastExit, logs, loaderMismatch } = useInstanceActivity(CINEPOL_SESSION);
   const playCinepol = useActivityStore((state) => state.playCinepol);
+  const clearLoaderMismatch = useActivityStore((state) => state.clearLoaderMismatch);
+  const mismatch = error === "loader_mismatch" ? loaderMismatch : null;
   const queryClient = useQueryClient();
   const previousKind = useRef(activity.kind);
 
@@ -138,7 +141,12 @@ function QuickPlay({ recommended }: { recommended: string }) {
         </div>
       )}
       <div role="status" className="text-[0.875rem]">
-        {error ? (
+        {mismatch ? (
+          <LoaderMismatchNotice
+            details={mismatch}
+            onUpgraded={() => clearLoaderMismatch(mismatch.instanceId)}
+          />
+        ) : error ? (
           <>
             <span className="text-stale">{t(`errors.${error}`)}</span>
             {error === "session_expired" ? (

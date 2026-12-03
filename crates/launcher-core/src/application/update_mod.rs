@@ -209,6 +209,7 @@ mod tests {
         let InstallModError::Loader(mismatch) = error else {
             panic!("expected a loader mismatch, got {error:?}");
         };
+        assert_eq!(mismatch.instance, id());
         assert_eq!(mismatch.kind, Fabric);
         assert_eq!(mismatch.current.as_str(), "0.19.5");
         assert_eq!(mismatch.unmet.len(), 1);

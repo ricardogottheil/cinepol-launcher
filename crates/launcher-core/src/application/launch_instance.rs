@@ -133,7 +133,7 @@ where
     // Before anything else: a mod that needs a newer loader would only make
     // the game refuse to start.
     let mods_dir = deps.paths.game_dir(&instance.id).join(MODS_DIR);
-    check_mods_dir(deps.mod_jars, &instance.loader, &mods_dir).await?;
+    check_mods_dir(deps.mod_jars, &instance, &mods_dir).await?;
 
     let account_id = match request.account.or(instance.default_account) {
         Some(id) => id,
