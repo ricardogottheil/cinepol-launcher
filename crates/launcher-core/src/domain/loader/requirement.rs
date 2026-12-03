@@ -6,13 +6,14 @@ use std::fmt;
 use super::LoaderVersion;
 
 /// Orders loader versions: numeric parts compare as numbers
-/// (`beta.10 > beta.9`), a final release sorts above its own pre-releases
-/// (`0.20.0 > 0.20.0-beta.10`), and build metadata after `+` is ignored, like
-/// semantic versioning.
+/// (`beta.10 > beta.9`), missing release parts count as zero (`0.19` is
+/// `0.19.0`, as Fabric reads it), a final release sorts above its own
+/// pre-releases (`0.20.0 > 0.20.0-beta.10`), and build metadata after `+`
+/// is ignored, like semantic versioning.
 pub fn compare_loader_versions(a: &str, b: &str) -> Ordering {
     let (base_a, pre_a) = split_version(a);
     let (base_b, pre_b) = split_version(b);
-    compare_parts(base_a, base_b).then_with(|| match (pre_a, pre_b) {
+    compare_release(base_a, base_b).then_with(|| match (pre_a, pre_b) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
@@ -27,6 +28,21 @@ fn split_version(raw: &str) -> (&str, Option<&str>) {
         Some((base, pre)) => (base, Some(pre)),
         None => (raw, None),
     }
+}
+
+/// Release parts, the shorter padded with zeros.
+fn compare_release(a: &str, b: &str) -> Ordering {
+    let left: Vec<&str> = a.split('.').collect();
+    let right: Vec<&str> = b.split('.').collect();
+    let width = left.len().max(right.len());
+    let padded = |parts: &[&str]| {
+        let mut parts = parts.join(".");
+        for _ in parts.split('.').count()..width {
+            parts.push_str(".0");
+        }
+        parts
+    };
+    compare_parts(&padded(&left), &padded(&right))
 }
 
 /// Dot- or dash-separated parts: numbers by value, anything else as text,
@@ -311,6 +327,16 @@ mod tests {
             LoaderRequirement::from_text(requirement.as_str()),
             Some(requirement)
         );
+    }
+
+    #[test]
+    fn missing_release_parts_count_as_zero() {
+        // Fabric pads versions: `0.19` and `0.19.0` are the same release.
+        assert_eq!(compare_loader_versions("0.19", "0.19.0"), Ordering::Equal);
+        assert!(met(&["0.19"], "0.19.0"));
+        assert!(met(&["=0.19"], "0.19.0"));
+        assert!(met(&["<=0.19"], "0.19.0"));
+        assert!(!met(&[">0.19"], "0.19.0"));
     }
 
     #[test]

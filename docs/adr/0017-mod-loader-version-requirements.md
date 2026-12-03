@@ -24,11 +24,12 @@ Fabric Loader 0.19.3.
 
 - **Read the requirement from the jar.** A `ModJarInspector` port reads the
   `fabricloader` and `quilt_loader` requirements of a jar (size-capped
-  metadata files, nested jars not opened). `LoaderRequirement` evaluates
+  metadata files, both when a jar ships both, nested jars not opened). `LoaderRequirement` evaluates
   them with Fabric's predicate syntax: alternatives (a JSON list) where one
   must hold, each a set of space-separated predicates (`>=`, `<=`, `>`, `<`,
   `=`, `^`, `~`, `x` wildcards, `*`). Versions compare like the loader
-  release list (ADR 0013's comparator, now in the domain).
+  release list (ADR 0013's comparator, now in the domain), with missing
+  release parts counted as zero (`0.19` is `0.19.0`), as Fabric reads them.
 - **Never block on doubt.** A requirement the launcher cannot parse, a jar
   it cannot read, or a requirement on another loader kind (a Quilt instance
   is not held to `fabricloader` versions) is ignored; the loader still has
@@ -39,8 +40,10 @@ Fabric Loader 0.19.3.
   `loader_mismatch`, whose details name the instance, the loader, its version
   and each mod with its requirement.
 - **Offer the upgrade.** `upgrade_loader` moves the instance to the newest
-  stable release of its loader, for its game version, that meets the
-  requirements of the error and of the enabled jars in `mods/`. It only saves
+  stable release of its loader, for its game version and newer than its
+  current one, that meets the requirements of the error and of the enabled
+  jars in `mods/`; it never moves the loader back, and leaves a loader that
+  already meets them alone. It only saves
   the instance; the next Play installs the loader (`not_installed`, then
   install). With no fitting stable release it fails with `loader_unavailable`
   and changes nothing.
@@ -48,7 +51,9 @@ Fabric Loader 0.19.3.
   follows the pack's game version and loader (`Instance::follow_pack`),
   except that a newer version of the same loader is kept while the pack
   stays on the same game version and loader. A pack that moves to another
-  game version, another loader or a newer loader version wins.
+  game version, another loader or a newer loader version wins. A pack that
+  moves its loader back on the same game version does not take the instance
+  back with it.
 
 ## Consequences
 

@@ -73,15 +73,20 @@ fn enabled_jars(dir: &Path) -> Result<Vec<PathBuf>, PackFileError> {
     Ok(jars)
 }
 
+/// Both metadata files when a jar ships both (each loader reads its own);
+/// the name comes from the first that gives one.
 fn read_needs(jar: &Path) -> Result<JarLoaderNeeds, PackFileError> {
     let mut zip = open(jar)?;
+    let mut found = JarLoaderNeeds::default();
     if let Some(bytes) = read_entry(&mut zip, jar, QUILT_METADATA)? {
-        return Ok(quilt_needs(&parse(jar, &bytes)?));
+        found = quilt_needs(&parse(jar, &bytes)?);
     }
-    match read_entry(&mut zip, jar, FABRIC_METADATA)? {
-        Some(bytes) => Ok(fabric_needs(&parse(jar, &bytes)?)),
-        None => Ok(JarLoaderNeeds::default()),
+    if let Some(bytes) = read_entry(&mut zip, jar, FABRIC_METADATA)? {
+        let fabric = fabric_needs(&parse(jar, &bytes)?);
+        found.name = found.name.or(fabric.name);
+        found.needs.extend(fabric.needs);
     }
+    Ok(found)
 }
 
 fn read_entry(
@@ -255,6 +260,27 @@ mod tests {
         assert_eq!(
             needs.needs,
             vec![(LoaderKind::Quilt, vec![">=0.30.0".to_owned()])]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_jar_with_both_metadata_files_declares_both_requirements() {
+        let dir = tempfile::tempdir().unwrap();
+        let quilt = r#"{"quilt_loader":{"id":"q","metadata":{"name":"Both"},
+            "depends":[{"id":"quilt_loader","versions":">=0.30.0"}]}}"#;
+        let path = jar(
+            dir.path(),
+            "both.jar",
+            &[(QUILT_METADATA, quilt), (FABRIC_METADATA, ARCHITECTURY)],
+        );
+        let needs = ZipModJarInspector.loader_needs(&path).await.unwrap();
+        assert_eq!(needs.name.as_deref(), Some("Both"));
+        assert_eq!(
+            needs.needs,
+            vec![
+                (LoaderKind::Quilt, vec![">=0.30.0".to_owned()]),
+                (LoaderKind::Fabric, vec![">=0.19.5".to_owned()]),
+            ]
         );
     }
 

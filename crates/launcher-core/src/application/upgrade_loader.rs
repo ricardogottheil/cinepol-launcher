@@ -1,7 +1,8 @@
 //! Moves an instance to a loader version its mods accept: the newest stable
-//! release of the same loader, for the same game version, that meets what
-//! the enabled jars in `mods/` and the requirements the caller passes (a
-//! mod an install refused) ask. The next launch installs it.
+//! release of the same loader, for the same game version, newer than the
+//! current one, that meets what the enabled jars in `mods/` and the
+//! requirements the caller passes (a mod an install refused) ask. The next
+//! launch installs it. It never moves the loader back.
 
 use thiserror::Error;
 
@@ -9,7 +10,10 @@ use crate::application::install_mod::MODS_DIR;
 use crate::application::list_loader_versions::{ListLoaderVersionsError, list_loader_versions};
 use crate::domain::instance::{Instance, InstanceId, InstanceRepository, InstanceRepositoryError};
 use crate::domain::launch::LauncherPaths;
-use crate::domain::loader::{LoaderKind, LoaderMetadata, LoaderRequirement, LoaderSpec};
+use crate::domain::loader::{
+    LoaderKind, LoaderMetadata, LoaderRequirement, LoaderSpec, LoaderVersion,
+    compare_loader_versions,
+};
 use crate::domain::mods::ModJarInspector;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -36,9 +40,9 @@ pub struct UpgradeLoaderDeps<'a, I, L, J> {
     pub paths: &'a LauncherPaths,
 }
 
-/// Saves the instance on the newest stable release that meets every
-/// requirement and returns it. An instance whose version already is that
-/// release is returned unchanged.
+/// Saves the instance on the newest stable release, newer than its current
+/// one, that meets every requirement and returns it. An instance whose
+/// loader already meets them is returned unchanged.
 pub async fn upgrade_loader<I, L, J>(
     deps: &UpgradeLoaderDeps<'_, I, L, J>,
     id: &InstanceId,
@@ -51,7 +55,7 @@ where
 {
     let mut instance = deps.instances.get(id).await?;
     let kind = instance.loader.kind();
-    if instance.loader.version().is_none() || deps.releases.kind() != kind {
+    if deps.releases.kind() != kind {
         return Err(UpgradeLoaderError::NoLoaderVersion(kind));
     }
     let mut requirements = requested.to_vec();
@@ -68,22 +72,38 @@ where
             tracing::warn!(%error, "could not read the mods folder's loader requirements")
         }
     }
+    let meets = |version: &LoaderVersion| {
+        requirements
+            .iter()
+            .all(|requirement| requirement.is_met_by(version))
+    };
+    let Some(current) = instance.loader.version().cloned() else {
+        return Err(UpgradeLoaderError::NoLoaderVersion(kind));
+    };
+    if meets(&current) {
+        return Ok(instance);
+    }
     let releases = list_loader_versions(instance.game_version.as_str(), deps.releases).await?;
     let chosen = releases
         .into_iter()
         .filter(|release| release.stable)
-        .find(|release| {
-            requirements
-                .iter()
-                .all(|requirement| requirement.is_met_by(&release.version))
+        .filter(|release| {
+            compare_loader_versions(release.version.as_str(), current.as_str()).is_gt()
         })
-        .ok_or_else(|| UpgradeLoaderError::NoCompatibleRelease {
-            kind,
-            requirements: requested.iter().map(ToString::to_string).collect(),
+        .find(|release| meets(&release.version))
+        .ok_or_else(|| {
+            let mut named: Vec<String> = Vec::new();
+            for requirement in &requirements {
+                let text = requirement.to_string();
+                if !named.contains(&text) {
+                    named.push(text);
+                }
+            }
+            UpgradeLoaderError::NoCompatibleRelease {
+                kind,
+                requirements: named,
+            }
         })?;
-    if instance.loader.version() == Some(&chosen.version) {
-        return Ok(instance);
-    }
     instance.loader = LoaderSpec::new(kind, Some(chosen.version))
         .map_err(|_| UpgradeLoaderError::NoLoaderVersion(kind))?;
     deps.instances.save(&instance).await?;
@@ -213,6 +233,48 @@ mod tests {
             }
         );
         assert_eq!(world.saved_version().await, "0.19.5");
+    }
+
+    #[tokio::test]
+    async fn never_moves_to_an_older_release() {
+        let world = World::new(
+            fabric(&[("0.19.4", true), ("0.19.2", true)]),
+            FakeModJarInspector::default(),
+        )
+        .await;
+        let error = world.upgrade(&["<0.19.5"]).await.unwrap_err();
+        assert!(
+            matches!(error, UpgradeLoaderError::NoCompatibleRelease { .. }),
+            "{error:?}"
+        );
+        assert_eq!(world.saved_version().await, "0.19.5");
+    }
+
+    #[tokio::test]
+    async fn a_loader_that_already_fits_stays() {
+        let world = World::new(
+            fabric(&[("0.20.0", true), ("0.19.5", true)]),
+            FakeModJarInspector::default(),
+        )
+        .await;
+        world.upgrade(&[">=0.19.0"]).await.unwrap();
+        assert_eq!(world.saved_version().await, "0.19.5");
+    }
+
+    #[tokio::test]
+    async fn no_fitting_release_names_the_installed_mods_requirements_too() {
+        let world = World::new(
+            fabric(&[("0.20.0", true), ("0.19.5", true)]),
+            FakeModJarInspector::default().listing("new.jar", LoaderKind::Fabric, &[">=0.21"]),
+        )
+        .await;
+        assert_eq!(
+            world.upgrade(&[]).await.unwrap_err(),
+            UpgradeLoaderError::NoCompatibleRelease {
+                kind: LoaderKind::Fabric,
+                requirements: vec![">=0.21".into()],
+            }
+        );
     }
 
     #[tokio::test]
