@@ -7,12 +7,14 @@
 
 mod curseforge;
 mod extract;
+mod mod_jar;
 mod mrpack;
 mod natives;
 
 pub use curseforge::ZipCurseForgeArchive;
 pub(crate) use extract::create_link_inside;
 pub use extract::{extract_tar_gz, extract_tar_gz_async, extract_zip, extract_zip_async};
+pub use mod_jar::ZipModJarInspector;
 pub use mrpack::ZipMrpackArchive;
 pub use natives::ZipNativesExtractor;
 

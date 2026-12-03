@@ -2,12 +2,16 @@
 //! which versions fit an instance.
 
 mod inventory;
+mod loader_needs;
 mod plan;
 mod ports;
 mod registry;
 mod source;
 
 pub use inventory::{DISABLED_SUFFIX, ModEntry, ModOrigin, mod_jar_name};
+pub use loader_needs::{
+    JarLoaderNeeds, LoaderMismatch, ModJarInspector, UnmetLoaderNeed, unmet_loader_need,
+};
 pub use plan::{
     MAX_PLANNED_MODS, ModInstallPlan, ModPlanError, PlannedMod, SuggestedMod, find_conflict,
 };

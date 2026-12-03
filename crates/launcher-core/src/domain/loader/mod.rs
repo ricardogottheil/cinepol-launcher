@@ -2,6 +2,7 @@
 
 mod ports;
 mod processors;
+mod requirement;
 
 pub use ports::{
     LoaderEnvironment, LoaderInstallError, LoaderInstaller, LoaderMetadata, LoaderMetadataError,
@@ -11,6 +12,7 @@ pub use processors::{
     CLIENT_SIDE, PlannedOutput, PlannedProcessor, ProcessorEnvironment, ProcessorPlanError,
     ProcessorSpec, plan_processors,
 };
+pub use requirement::{LoaderRequirement, compare_loader_versions};
 
 use std::fmt;
 

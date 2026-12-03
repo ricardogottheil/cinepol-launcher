@@ -241,3 +241,91 @@ impl ModRegistryStore for InMemoryModRegistryStore {
         Ok(())
     }
 }
+
+/// Mod jar metadata by jar body: a jar whose bytes are [`mod_jar`]`(id)`
+/// declares what was set for `id`; any other jar declares nothing. Reads
+/// the real files, like the zip inspector.
+#[derive(Debug, Default)]
+pub struct FakeModJarInspector {
+    needs: HashMap<Vec<u8>, crate::domain::mods::JarLoaderNeeds>,
+    /// When set, what every mods folder holds, whatever is on disk.
+    listed: Option<Vec<(String, crate::domain::mods::JarLoaderNeeds)>>,
+}
+
+impl FakeModJarInspector {
+    /// `id`'s jar needs the loader `kind` at one of `versions`.
+    pub fn needing(
+        mut self,
+        id: &str,
+        kind: crate::domain::loader::LoaderKind,
+        versions: &[&str],
+    ) -> Self {
+        self.needs.insert(
+            mod_jar(id),
+            crate::domain::mods::JarLoaderNeeds {
+                name: Some(format!("Mod {id}")),
+                needs: vec![(kind, versions.iter().map(|v| (*v).to_owned()).collect())],
+            },
+        );
+        self
+    }
+
+    /// Every mods folder holds `filename`, which needs the loader `kind` at
+    /// one of `versions` (for tests whose files are not on disk).
+    pub fn listing(
+        mut self,
+        filename: &str,
+        kind: crate::domain::loader::LoaderKind,
+        versions: &[&str],
+    ) -> Self {
+        self.listed.get_or_insert_with(Vec::new).push((
+            filename.to_owned(),
+            crate::domain::mods::JarLoaderNeeds {
+                name: Some(format!("Mod {filename}")),
+                needs: vec![(kind, versions.iter().map(|v| (*v).to_owned()).collect())],
+            },
+        ));
+        self
+    }
+
+    fn read(
+        &self,
+        jar: &std::path::Path,
+    ) -> Result<crate::domain::mods::JarLoaderNeeds, PackFileError> {
+        let bytes = std::fs::read(jar).map_err(|error| PackFileError::Io {
+            path: jar.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        Ok(self.needs.get(&bytes).cloned().unwrap_or_default())
+    }
+}
+
+impl crate::domain::mods::ModJarInspector for FakeModJarInspector {
+    async fn loader_needs(
+        &self,
+        jar: &std::path::Path,
+    ) -> Result<crate::domain::mods::JarLoaderNeeds, PackFileError> {
+        self.read(jar)
+    }
+
+    async fn loader_needs_in(
+        &self,
+        mods_dir: &std::path::Path,
+    ) -> Result<Vec<(String, crate::domain::mods::JarLoaderNeeds)>, PackFileError> {
+        if let Some(listed) = &self.listed {
+            return Ok(listed.clone());
+        }
+        let Ok(entries) = std::fs::read_dir(mods_dir) else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".jar") {
+                found.push((name, self.read(&entry.path())?));
+            }
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(found)
+    }
+}

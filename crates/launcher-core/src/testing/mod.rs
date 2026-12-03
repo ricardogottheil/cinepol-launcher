@@ -49,7 +49,8 @@ pub use modpack::{
     sha1_hex, sha512_hex,
 };
 pub use mods::{
-    FakeModSource, InMemoryModRegistryStore, depends, fabric_instance, mod_jar, mod_version,
+    FakeModJarInspector, FakeModSource, InMemoryModRegistryStore, depends, fabric_instance,
+    mod_jar, mod_version,
 };
 pub use server::{FakeServerConfigSource, FakeServerStatusProbe, InMemorySavedServerRepository};
 pub use update::{FakeAppUpdater, update};
