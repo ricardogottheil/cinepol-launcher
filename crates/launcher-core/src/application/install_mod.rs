@@ -20,16 +20,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
+use crate::application::loader_check::check_jars;
 use crate::application::mod_inventory::{ModInventory, read_mod_inventory, set_jar_enabled};
 use crate::application::modpack_files::{release_dir, scratch_dir};
 use crate::application::plan_mod_install::plan_mod_install;
 use crate::domain::instance::{InstanceId, InstanceRepository, InstanceRepositoryError};
 use crate::domain::integrity::HashAlgorithm;
 use crate::domain::launch::LauncherPaths;
+use crate::domain::loader::LoaderSpec;
 use crate::domain::modpack::{PackFileError, PackFiles};
 use crate::domain::mods::{
-    DISABLED_SUFFIX, InstalledMod, ModEntry, ModFile, ModPlanError, ModRegistry, ModRegistryStore,
-    ModSource, ModTarget, PlannedMod, available_update,
+    DISABLED_SUFFIX, InstalledMod, LoaderMismatch, ModEntry, ModFile, ModJarInspector,
+    ModPlanError, ModRegistry, ModRegistryStore, ModSource, ModTarget, PlannedMod,
+    available_update,
 };
 use crate::domain::ports::{
     DownloadError, DownloadRequest, Downloader, FileSystem, FileSystemError, ProgressReporter,
@@ -59,6 +62,9 @@ pub enum InstallModError {
     UpToDate { title: String },
     #[error("the mod installation was cancelled")]
     Cancelled,
+    /// A jar needs another version of the instance's loader; nothing was written.
+    #[error(transparent)]
+    Loader(#[from] LoaderMismatch),
     /// An update failed and the old jar could not be put back either; its
     /// only copy is `backup`, which the launcher leaves in place.
     #[error("{error}; the previous {filename} could not be put back and was kept at {backup}")]
@@ -80,7 +86,7 @@ impl From<DownloadError> for InstallModError {
 }
 
 /// Everything the mod installer talks to.
-pub struct InstallModDeps<'a, I, S, D, F, P, M> {
+pub struct InstallModDeps<'a, I, S, D, F, P, M, J> {
     pub instances: &'a I,
     pub source: &'a S,
     pub downloader: &'a D,
@@ -88,12 +94,14 @@ pub struct InstallModDeps<'a, I, S, D, F, P, M> {
     pub files: &'a P,
     pub registry: &'a M,
     pub paths: &'a LauncherPaths,
+    /// Reads what each jar asks of the loader's version before it is placed.
+    pub jars: &'a J,
 }
 
 /// Installs `project` into the instance and returns the mods it wrote, the
 /// requested one first.
-pub async fn install_mod<I, S, D, F, P, M, R>(
-    deps: &InstallModDeps<'_, I, S, D, F, P, M>,
+pub async fn install_mod<I, S, D, F, P, M, J, R>(
+    deps: &InstallModDeps<'_, I, S, D, F, P, M, J>,
     id: &InstanceId,
     project: &str,
     reporter: &R,
@@ -106,6 +114,7 @@ where
     F: FileSystem,
     P: PackFiles,
     M: ModRegistryStore,
+    J: ModJarInspector,
     R: ProgressReporter,
 {
     write_mod(deps, id, project, false, reporter, cancel).await
@@ -115,8 +124,8 @@ where
 /// newest compatible version. An update keeps whether the player asked for
 /// the mod, which mods need it and whether it is disabled; the old jar is
 /// set aside until the registry is saved, and put back when anything fails.
-pub(crate) async fn write_mod<I, S, D, F, P, M, R>(
-    deps: &InstallModDeps<'_, I, S, D, F, P, M>,
+pub(crate) async fn write_mod<I, S, D, F, P, M, J, R>(
+    deps: &InstallModDeps<'_, I, S, D, F, P, M, J>,
     id: &InstanceId,
     project: &str,
     update: bool,
@@ -130,6 +139,7 @@ where
     F: FileSystem,
     P: PackFiles,
     M: ModRegistryStore,
+    J: ModJarInspector,
     R: ProgressReporter,
 {
     if cancel.is_cancelled() {
@@ -186,6 +196,7 @@ where
         }
         let jars_written = write_jars(
             deps,
+            &instance.loader,
             &jars,
             &destinations,
             &adopted,
@@ -400,12 +411,14 @@ async fn adoptable<P: PackFiles>(
     Ok(adopted)
 }
 
-/// Downloads every jar not `adopted` into `staging`, verified, then moves
-/// each to its destination and returns the paths written. When a move
+/// Downloads every jar not `adopted` into `staging`, verified, checks that
+/// the instance's `loader` meets what every jar asks of its version, then
+/// moves each to its destination and returns the paths written. When a move
 /// fails, the jars already moved are removed again.
 #[allow(clippy::too_many_arguments)]
-async fn write_jars<I, S, D, F, P, M, R>(
-    deps: &InstallModDeps<'_, I, S, D, F, P, M>,
+async fn write_jars<I, S, D, F, P, M, J, R>(
+    deps: &InstallModDeps<'_, I, S, D, F, P, M, J>,
+    loader: &LoaderSpec,
     jars: &[(&PlannedMod, &ModFile)],
     destinations: &[PathBuf],
     adopted: &HashSet<usize>,
@@ -417,6 +430,7 @@ where
     D: Downloader,
     F: FileSystem,
     P: PackFiles,
+    J: ModJarInspector,
     R: ProgressReporter,
 {
     deps.fs.create_dir_all(staging).await?;
@@ -447,6 +461,18 @@ where
     if cancel.is_cancelled() {
         return Err(InstallModError::Cancelled);
     }
+    let checked: Vec<(&str, PathBuf)> = jars
+        .iter()
+        .enumerate()
+        .map(|(index, (_, file))| {
+            let path = match adopted.contains(&index) {
+                true => destinations[index].clone(),
+                false => scratch(index),
+            };
+            (file.filename.as_str(), path)
+        })
+        .collect();
+    check_jars(deps.jars, loader, &checked).await?;
 
     let mut placed = Vec::with_capacity(fresh.len());
     for (index, _) in fresh {
@@ -544,8 +570,9 @@ mod tests {
     use crate::domain::mods::{DependencyKind::*, ModRegistry};
     use crate::testing::sha512_hex;
     use crate::testing::{
-        FakeDownloader, FakeFileSystem, FakeModSource, FakePackFiles, InMemoryInstanceRepository,
-        InMemoryModRegistryStore, RecordingReporter, depends, mod_jar, mod_version,
+        FakeDownloader, FakeFileSystem, FakeModJarInspector, FakeModSource, FakePackFiles,
+        InMemoryInstanceRepository, InMemoryModRegistryStore, RecordingReporter, depends, mod_jar,
+        mod_version,
     };
 
     struct World {
@@ -556,6 +583,7 @@ mod tests {
         fs: FakeFileSystem,
         files: FakePackFiles,
         registry: InMemoryModRegistryStore,
+        jars: FakeModJarInspector,
     }
 
     fn id() -> InstanceId {
@@ -612,6 +640,7 @@ mod tests {
             fs: FakeFileSystem::default(),
             files: FakePackFiles::default(),
             registry: InMemoryModRegistryStore::default(),
+            jars: FakeModJarInspector::default(),
         }
     }
 
@@ -636,6 +665,7 @@ mod tests {
         FakeFileSystem,
         FakePackFiles,
         InMemoryModRegistryStore,
+        FakeModJarInspector,
     > {
         InstallModDeps {
             instances: &world.instances,
@@ -645,6 +675,7 @@ mod tests {
             files: &world.files,
             registry: &world.registry,
             paths: &world.paths,
+            jars: &world.jars,
         }
     }
 

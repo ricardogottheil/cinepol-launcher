@@ -31,6 +31,7 @@ pub mod list_instances;
 pub mod list_loader_versions;
 pub mod list_saved_servers;
 pub mod load_server_config;
+pub mod loader_check;
 pub mod login_microsoft;
 pub mod mod_inventory;
 pub mod modpack_files;

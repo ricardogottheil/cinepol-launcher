@@ -216,6 +216,7 @@ async fn write(
         files: &state.pack_files,
         registry: &state.mod_registry,
         paths: &state.paths,
+        jars: &state.mod_jars,
     };
     let written = if replace {
         update(&deps, id, project, &reporter, token).await?

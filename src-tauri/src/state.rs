@@ -14,7 +14,7 @@ use launcher_core::domain::launch::{LauncherPaths, Platform};
 use launcher_core::domain::ports::Secret;
 use launcher_core::domain::server::ServerConfig;
 use launcher_core::infrastructure::archive::{
-    ZipCurseForgeArchive, ZipMrpackArchive, ZipNativesExtractor,
+    ZipCurseForgeArchive, ZipModJarInspector, ZipMrpackArchive, ZipNativesExtractor,
 };
 use launcher_core::infrastructure::cinepol::{HttpServerConfigSource, parse_server_config};
 use launcher_core::infrastructure::curseforge::CurseForgeSource;
@@ -154,6 +154,8 @@ pub struct AppState {
     pub pack_manifests: JsonPackManifestStore,
     /// The mods the player added one by one to each instance (`mods.json`).
     pub mod_registry: JsonModRegistryStore,
+    /// Reads what mod jars ask of the loader's version.
+    pub mod_jars: ZipModJarInspector,
     /// Checks custom Java executables (`java -version`).
     pub java_probe: ProcessJavaProbe,
     /// Java executables the player picked with the native picker this session.
@@ -265,6 +267,7 @@ impl AppState {
             pack_files: StdPackFiles,
             pack_manifests: JsonPackManifestStore::new(paths.clone()),
             mod_registry: JsonModRegistryStore::new(paths.clone()),
+            mod_jars: ZipModJarInspector,
             java_probe: ProcessJavaProbe::new(),
             picked_java: Mutex::default(),
             servers: NbtServerListStore::new(paths.clone()),

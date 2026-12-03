@@ -7,12 +7,12 @@ use tokio_util::sync::CancellationToken;
 use crate::application::install_mod::{InstallModDeps, InstallModError, write_mod};
 use crate::domain::instance::{InstanceId, InstanceRepository};
 use crate::domain::modpack::PackFiles;
-use crate::domain::mods::{InstalledMod, ModRegistryStore, ModSource};
+use crate::domain::mods::{InstalledMod, ModJarInspector, ModRegistryStore, ModSource};
 use crate::domain::ports::{Downloader, FileSystem, ProgressReporter};
 
 /// Updates `project` and returns the mods written, the updated one first.
-pub async fn update_mod<I, S, D, F, P, M, R>(
-    deps: &InstallModDeps<'_, I, S, D, F, P, M>,
+pub async fn update_mod<I, S, D, F, P, M, J, R>(
+    deps: &InstallModDeps<'_, I, S, D, F, P, M, J>,
     id: &InstanceId,
     project: &str,
     reporter: &R,
@@ -25,6 +25,7 @@ where
     F: FileSystem,
     P: PackFiles,
     M: ModRegistryStore,
+    J: ModJarInspector,
     R: ProgressReporter,
 {
     write_mod(deps, id, project, true, reporter, cancel).await
@@ -43,9 +44,9 @@ mod tests {
     use crate::domain::loader::LoaderKind::Fabric;
     use crate::domain::mods::DependencyKind::Required;
     use crate::testing::{
-        FakeDownloader, FakeFileSystem, FakeModSource, FakePackFiles, InMemoryInstanceRepository,
-        InMemoryModRegistryStore, RecordingReporter, depends, fabric_instance, mod_jar,
-        mod_version,
+        FakeDownloader, FakeFileSystem, FakeModJarInspector, FakeModSource, FakePackFiles,
+        InMemoryInstanceRepository, InMemoryModRegistryStore, RecordingReporter, depends,
+        fabric_instance, mod_jar, mod_version,
     };
 
     struct World {
@@ -57,6 +58,7 @@ mod tests {
         files: FakePackFiles,
         registry: InMemoryModRegistryStore,
         downloader: FakeDownloader,
+        jars: FakeModJarInspector,
     }
 
     fn id() -> InstanceId {
@@ -120,6 +122,7 @@ mod tests {
             files: FakePackFiles::default(),
             registry: InMemoryModRegistryStore::default(),
             downloader,
+            jars: FakeModJarInspector::default(),
         };
         install_mod(
             &deps(&world),
@@ -144,6 +147,7 @@ mod tests {
         FakeFileSystem,
         FakePackFiles,
         InMemoryModRegistryStore,
+        FakeModJarInspector,
     > {
         InstallModDeps {
             instances: &world.instances,
@@ -153,6 +157,7 @@ mod tests {
             files: &world.files,
             registry: &world.registry,
             paths: &world.paths,
+            jars: &world.jars,
         }
     }
 
@@ -193,6 +198,50 @@ mod tests {
         assert_eq!(sodium.filename, "sodium-3.jar");
         assert!(!sodium.requested);
         assert_eq!(sodium.required_by, BTreeSet::from(["iris".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn an_update_that_needs_a_newer_loader_writes_nothing() {
+        // The reported crash: updated mods needed Fabric Loader >=0.19.5 on 0.19.3.
+        let mut world = world().await;
+        world.jars = FakeModJarInspector::default().needing("sodium-3", Fabric, &[">=0.20.0"]);
+        let error = update(&world, "sodium").await.unwrap_err();
+        let InstallModError::Loader(mismatch) = error else {
+            panic!("expected a loader mismatch, got {error:?}");
+        };
+        assert_eq!(mismatch.kind, Fabric);
+        assert_eq!(mismatch.current.as_str(), "0.19.5");
+        assert_eq!(mismatch.unmet.len(), 1);
+        assert_eq!(mismatch.unmet[0].title, "Mod sodium-3");
+        assert_eq!(mismatch.unmet[0].requirement.as_str(), ">=0.20.0");
+        assert_eq!(jars_in(&world), ["iris-2.jar", "sodium-2.jar"]);
+        let registry = world.registry.load(&id()).await.unwrap();
+        assert_eq!(registry.get("sodium").unwrap().version, "sodium-2");
+    }
+
+    #[tokio::test]
+    async fn an_update_the_loader_meets_goes_through() {
+        let mut world = world().await;
+        world.jars = FakeModJarInspector::default().needing("sodium-3", Fabric, &[">=0.19.5"]);
+        update(&world, "sodium").await.unwrap();
+        assert_eq!(jars_in(&world), ["iris-2.jar", "sodium-3.jar"]);
+    }
+
+    #[tokio::test]
+    async fn a_new_mod_that_needs_a_newer_loader_is_not_installed() {
+        let mut world = world().await;
+        world.jars = FakeModJarInspector::default().needing("fabric-api-1", Fabric, &[">=0.20.0"]);
+        let error = install_mod(
+            &deps(&world),
+            &id(),
+            "fabric-api",
+            &RecordingReporter::default(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, InstallModError::Loader(_)), "{error:?}");
+        assert_eq!(jars_in(&world), ["iris-2.jar", "sodium-2.jar"]);
     }
 
     #[tokio::test]

@@ -239,6 +239,7 @@ async fn installs_and_launches_a_packwiz_pack_offline() {
         sessions: &launcher_core::application::refresh_session::NoPremiumSessions,
         launcher_name: "cinepol-launcher",
         launcher_version: "e2e",
+        mod_jars: &launcher_core::infrastructure::archive::ZipModJarInspector,
     };
     let request = LaunchRequest {
         instance: instance.id.clone(),

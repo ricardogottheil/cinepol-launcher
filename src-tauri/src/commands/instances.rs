@@ -126,6 +126,7 @@ pub async fn launch_instance(
         sessions: &state.sessions(),
         launcher_name: crate::state::LAUNCHER_NAME,
         launcher_version: &state.launcher_version,
+        mod_jars: &state.mod_jars,
     };
     let request = LaunchRequest {
         instance: id.clone(),

@@ -36,6 +36,7 @@ use crate::domain::loader::LoaderInstaller;
 use crate::domain::modpack::{
     CurseForgeLookup, PackFiles, PackLocation, PackManifestStore, PackwizSource,
 };
+use crate::domain::mods::ModJarInspector;
 use crate::domain::ports::{
     Clock, Downloader, FileSystem, ProgressReporter, ProgressStage, ProgressUpdate,
 };
@@ -95,13 +96,36 @@ pub struct CinepolSession {
 /// session never moves or reinstalls an instance that is already running, and
 /// stopping the instance from elsewhere stops this session.
 #[allow(clippy::too_many_arguments)]
-pub async fn play_on_cinepol<I, A, V, D, J, O, N, P, C, F, Q, S, G, R, L, W, K, PD, PF, PP, PM>(
+pub async fn play_on_cinepol<
+    I,
+    A,
+    V,
+    D,
+    J,
+    O,
+    N,
+    P,
+    C,
+    F,
+    Q,
+    MJ,
+    S,
+    G,
+    R,
+    L,
+    W,
+    K,
+    PD,
+    PF,
+    PP,
+    PM,
+>(
     config: &ServerConfig,
     server: Option<&ServerAddress>,
     servers: &S,
     games: &G,
     install: &InstallDeps<'_, I, V, D, J, O>,
-    launch: &LaunchDeps<'_, I, A, V, J, N, P, C, F, Q>,
+    launch: &LaunchDeps<'_, I, A, V, J, N, P, C, F, Q, MJ>,
     pack: &CinepolPackDeps<'_, W, K, PD, PF, PP, PM>,
     reporter: &R,
     logs: L,
@@ -120,6 +144,7 @@ where
     C: Clock,
     F: FileSystem,
     Q: PremiumSessions,
+    MJ: ModJarInspector,
     S: ServerListStore,
     G: RunningGames,
     R: ProgressReporter,
@@ -538,6 +563,7 @@ mod tests {
                 sessions: &crate::application::refresh_session::NoPremiumSessions,
                 launcher_name: "cinepol-launcher",
                 launcher_version: "0.1.0",
+                mod_jars: &crate::testing::FakeModJarInspector::default(),
             };
             let pack = CinepolPackDeps {
                 source,

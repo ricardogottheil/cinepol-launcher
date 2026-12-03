@@ -23,7 +23,7 @@ use crate::dto::{
     ServerConfigDto, ServerDto, ServerEditDto, ServerFormDto, ServerListDto, ServerStatusDto,
     SharedReportDto, SkinDto, SuggestedModDto, VerdictDto, WindowSizeDto,
 };
-use crate::error::{AppError, ErrorCode};
+use crate::error::{AppError, ErrorCode, LoaderMismatchDetails, UnmetLoaderNeedDetails};
 use crate::events::GAME_EXITED;
 
 const HEADER: &str = "\
@@ -49,6 +49,8 @@ fn declarations(cfg: &Config) -> Vec<String> {
         ProgressEvent::decl(cfg),
         ErrorCode::decl(cfg),
         AppError::decl(cfg),
+        LoaderMismatchDetails::decl(cfg),
+        UnmetLoaderNeedDetails::decl(cfg),
         AccountKindDto::decl(cfg),
         AccountDto::decl(cfg),
         AccountsDto::decl(cfg),

@@ -42,7 +42,7 @@ use launcher_core::domain::loader::{LoaderInstallError, LoaderMetadataError};
 use launcher_core::domain::modpack::curseforge::CurseForgeError;
 use launcher_core::domain::modpack::mrpack::MrpackError;
 use launcher_core::domain::modpack::{ModpackSourceError, PackFileError};
-use launcher_core::domain::mods::ModPlanError;
+use launcher_core::domain::mods::{LoaderMismatch, ModPlanError};
 use launcher_core::domain::ports::DownloadError;
 use serde::Serialize;
 use ts_rs::TS;
@@ -117,6 +117,9 @@ pub enum ErrorCode {
     ModBackupKept,
     /// The report host (pastes.dev) refused the report.
     ReportRejected,
+    /// Mods need another version of the instance's loader; `loader` says
+    /// which mods and what they need.
+    LoaderMismatch,
     Internal,
 }
 
@@ -132,6 +135,48 @@ pub struct AppError {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cause: Option<ErrorCode>,
+    /// With [`ErrorCode::LoaderMismatch`]: the loader and the mods that
+    /// need another version of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub loader: Option<Box<LoaderMismatchDetails>>,
+}
+
+/// The loader an instance runs and the mods that need another version of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LoaderMismatchDetails {
+    /// `fabric` or `quilt`.
+    pub loader: String,
+    pub current: String,
+    pub mods: Vec<UnmetLoaderNeedDetails>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UnmetLoaderNeedDetails {
+    pub title: String,
+    /// The loader versions the mod accepts, e.g. `>=0.19.5`.
+    pub requirement: String,
+}
+
+impl From<&LoaderMismatch> for AppError {
+    fn from(mismatch: &LoaderMismatch) -> Self {
+        let mut error = Self::new(ErrorCode::LoaderMismatch, mismatch.to_string());
+        error.loader = Some(Box::new(LoaderMismatchDetails {
+            loader: mismatch.kind.id().to_owned(),
+            current: mismatch.current.to_string(),
+            mods: mismatch
+                .unmet
+                .iter()
+                .map(|need| UnmetLoaderNeedDetails {
+                    title: need.title.clone(),
+                    requirement: need.requirement.to_string(),
+                })
+                .collect(),
+        }));
+        error
+    }
 }
 
 impl AppError {
@@ -149,6 +194,7 @@ impl AppError {
             message,
             details: None,
             cause: None,
+            loader: None,
         }
     }
 
@@ -327,6 +373,7 @@ pub fn auth_code(error: &AuthError) -> ErrorCode {
 impl From<LaunchError> for AppError {
     fn from(error: LaunchError) -> Self {
         let code = match &error {
+            LaunchError::Loader(mismatch) => return Self::from(mismatch),
             LaunchError::Instance(InstanceRepositoryError::NotFound(_)) => ErrorCode::NotFound,
             LaunchError::NoAccount => ErrorCode::NoAccount,
             LaunchError::Session(session) => session_code(session),
@@ -807,6 +854,7 @@ impl From<InstallModError> for AppError {
         let message = error.to_string();
         let code = match error {
             InstallModError::Plan(plan) => return mod_plan_error(&plan),
+            InstallModError::Loader(mismatch) => return Self::from(&mismatch),
             InstallModError::FileTaken { filename } => {
                 return Self::new(ErrorCode::AlreadyExists, message).with_details(filename);
             }
@@ -1087,5 +1135,32 @@ mod tests {
         assert_eq!(json["code"], "cancelled");
         assert_eq!(json["message"], "the operation was cancelled");
         assert!(json.get("details").is_none());
+    }
+
+    #[test]
+    fn a_loader_mismatch_carries_the_loader_and_each_mod() {
+        use launcher_core::domain::loader::{LoaderKind, LoaderRequirement, LoaderVersion};
+        use launcher_core::domain::mods::UnmetLoaderNeed;
+        let mismatch = LoaderMismatch {
+            kind: LoaderKind::Fabric,
+            current: LoaderVersion::parse("0.19.3").unwrap(),
+            unmet: vec![UnmetLoaderNeed {
+                title: "Architectury".into(),
+                requirement: LoaderRequirement::parse(&[">=0.19.5"]).unwrap(),
+            }],
+        };
+        for error in [
+            AppError::from(InstallModError::Loader(mismatch.clone())),
+            AppError::from(LaunchError::Loader(mismatch)),
+        ] {
+            let json = serde_json::to_value(&error).unwrap();
+            assert_eq!(json["code"], "loader_mismatch");
+            assert_eq!(json["loader"]["loader"], "fabric");
+            assert_eq!(json["loader"]["current"], "0.19.3");
+            assert_eq!(json["loader"]["mods"][0]["title"], "Architectury");
+            assert_eq!(json["loader"]["mods"][0]["requirement"], ">=0.19.5");
+        }
+        let other = serde_json::to_value(AppError::from(ProgressDemoError::Cancelled)).unwrap();
+        assert!(other.get("loader").is_none());
     }
 }

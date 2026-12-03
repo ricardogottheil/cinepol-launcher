@@ -76,6 +76,7 @@ pub async fn play_on_cinepol(
         sessions: &state.sessions(),
         launcher_name: crate::state::LAUNCHER_NAME,
         launcher_version: &state.launcher_version,
+        mod_jars: &state.mod_jars,
     };
     let pack_sync = state.pack_sync();
     let pack = CinepolPackDeps {

@@ -7,6 +7,8 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
+use crate::application::install_mod::MODS_DIR;
+use crate::application::loader_check::check_mods_dir;
 use crate::application::refresh_session::{PremiumSessions, SessionError};
 use crate::domain::account::{AccountId, AccountKind, AccountRepository, AccountRepositoryError};
 use crate::domain::instance::{
@@ -19,6 +21,7 @@ use crate::domain::launch::{
     LaunchIdentity, LauncherPaths, LogSink, MaskingLogSink, NativesExtractor, Platform,
     ProcessSpec, VersionSource, VersionSourceError, build_launch_command, plan_libraries,
 };
+use crate::domain::mods::{LoaderMismatch, ModJarInspector};
 use crate::domain::ports::{Clock, FileSystem, FileSystemError, ProgressReporter, ProgressUpdate};
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -45,6 +48,9 @@ pub enum LaunchError {
     FileSystem(#[from] FileSystemError),
     #[error(transparent)]
     Process(#[from] GameProcessError),
+    /// Enabled mods need another version of the instance's loader.
+    #[error(transparent)]
+    Loader(#[from] LoaderMismatch),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +81,7 @@ impl LaunchOutcome {
 }
 
 /// Everything the launcher talks to.
-pub struct LaunchDeps<'a, I, A, V, J, N, P, C, F, Q> {
+pub struct LaunchDeps<'a, I, A, V, J, N, P, C, F, Q, MJ> {
     pub instances: &'a I,
     pub accounts: &'a A,
     pub versions: &'a V,
@@ -90,6 +96,8 @@ pub struct LaunchDeps<'a, I, A, V, J, N, P, C, F, Q> {
     pub sessions: &'a Q,
     pub launcher_name: &'a str,
     pub launcher_version: &'a str,
+    /// Reads what the enabled mod jars ask of the loader's version.
+    pub mod_jars: &'a MJ,
 }
 
 struct NoProgress;
@@ -102,9 +110,9 @@ impl ProgressReporter for NoProgress {
 const OFFLINE_ACCESS_TOKEN: &str = "0";
 
 #[allow(clippy::too_many_lines)]
-pub async fn launch_instance<I, A, V, J, N, P, C, F, Q, S>(
+pub async fn launch_instance<I, A, V, J, N, P, C, F, Q, MJ, S>(
     request: &LaunchRequest,
-    deps: &LaunchDeps<'_, I, A, V, J, N, P, C, F, Q>,
+    deps: &LaunchDeps<'_, I, A, V, J, N, P, C, F, Q, MJ>,
     logs: S,
     kill: CancellationToken,
 ) -> Result<LaunchOutcome, LaunchError>
@@ -118,9 +126,14 @@ where
     C: Clock,
     F: FileSystem,
     Q: PremiumSessions,
+    MJ: ModJarInspector,
     S: LogSink,
 {
     let instance = deps.instances.get(&request.instance).await?;
+    // Before anything else: a mod that needs a newer loader would only make
+    // the game refuse to start.
+    let mods_dir = deps.paths.game_dir(&instance.id).join(MODS_DIR);
+    check_mods_dir(deps.mod_jars, &instance.loader, &mods_dir).await?;
 
     let account_id = match request.account.or(instance.default_account) {
         Some(id) => id,
@@ -326,9 +339,10 @@ mod tests {
     use crate::domain::launch::{Arch, LogStream, OsName, VersionManifest};
     use crate::domain::loader::LoaderSpec;
     use crate::testing::{
-        FakeFileSystem, FakeGameProcess, FakeJavaRuntimes, FakeSessions, FakeVersionSource,
-        FixedClock, InMemoryAccountRepository, InMemoryInstanceRepository, RecordingLogSink,
-        RecordingNativesExtractor, sample_asset_index, sample_profile, sample_version_spec,
+        FakeFileSystem, FakeGameProcess, FakeJavaRuntimes, FakeModJarInspector, FakeSessions,
+        FakeVersionSource, FixedClock, InMemoryAccountRepository, InMemoryInstanceRepository,
+        RecordingLogSink, RecordingNativesExtractor, sample_asset_index, sample_profile,
+        sample_version_spec,
     };
     use std::time::SystemTime;
 
@@ -345,6 +359,7 @@ mod tests {
         platform: Platform,
         account: Account,
         sessions: FakeSessions,
+        mod_jars: FakeModJarInspector,
     }
 
     type Deps<'a> = LaunchDeps<
@@ -358,6 +373,7 @@ mod tests {
         FixedClock,
         FakeFileSystem,
         FakeSessions,
+        FakeModJarInspector,
     >;
 
     impl World {
@@ -423,6 +439,7 @@ mod tests {
                 platform: Platform::new(OsName::Linux, Arch::X86_64),
                 account,
                 sessions: FakeSessions::default(),
+                mod_jars: FakeModJarInspector::default(),
             }
         }
 
@@ -441,6 +458,7 @@ mod tests {
                 sessions: &self.sessions,
                 launcher_name: "cinepol-launcher",
                 launcher_version: "0.1.0",
+                mod_jars: &self.mod_jars,
             }
         }
     }
@@ -466,6 +484,39 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_mod_that_needs_a_newer_loader_stops_the_launch_before_the_game_starts() {
+        // The reported crash: Architectury needs Fabric Loader >=0.19.5 on 0.19.3.
+        let mut world = World::installed().await;
+        let mut instance = world.instances.get(&request().instance).await.unwrap();
+        instance.loader = LoaderSpec::new(
+            LoaderKind::Fabric,
+            Some(crate::domain::loader::LoaderVersion::parse("0.19.3").unwrap()),
+        )
+        .unwrap();
+        world.instances.save(&instance).await.unwrap();
+        world.mod_jars = FakeModJarInspector::default().listing(
+            "architectury.jar",
+            LoaderKind::Fabric,
+            &[">=0.19.5"],
+        );
+        let error = launch_instance(
+            &request(),
+            &world.deps(),
+            RecordingLogSink::default(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        let LaunchError::Loader(mismatch) = error else {
+            panic!("expected a loader mismatch, got {error:?}");
+        };
+        assert_eq!(mismatch.current.as_str(), "0.19.3");
+        assert_eq!(mismatch.unmet[0].title, "Mod architectury.jar");
+        assert_eq!(mismatch.unmet[0].requirement.as_str(), ">=0.19.5");
+        assert!(world.runner.specs().is_empty());
     }
 
     #[tokio::test]
@@ -806,6 +857,7 @@ mod tests {
             sessions: &world.sessions,
             launcher_name: "cinepol-launcher",
             launcher_version: "0.1.0",
+            mod_jars: &world.mod_jars,
         };
         let outcome = launch_instance(
             &request(),
