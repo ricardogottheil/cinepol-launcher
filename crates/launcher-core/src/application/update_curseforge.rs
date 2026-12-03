@@ -96,7 +96,8 @@ pub struct UpdateCurseForgeDeps<'a, I, C, A, D, F, P, M> {
 /// Updates to `file`, or to the newest downloadable file when `None`. Only
 /// pack files that are still intact are replaced or removed; mods the player
 /// added and configs the player changed are kept. The instance's game
-/// version, loader and origin follow the new file.
+/// version, loader and origin follow the new file (a newer loader the player moved to is kept while the pack
+/// stays on the same game version and loader, see `Instance::follow_pack`).
 pub async fn update_curseforge<I, C, A, D, F, P, M, R>(
     id: &InstanceId,
     file: Option<&str>,
@@ -180,8 +181,7 @@ where
         // Re-read: the player may have edited the settings during the sync.
         let mut current = deps.instances.get(&instance.id).await?;
         let before = current.clone();
-        current.game_version = contents.pack.game_version;
-        current.loader = contents.pack.loader;
+        current.follow_pack(contents.pack.game_version, contents.pack.loader);
         current.origin = origin;
         if current != before {
             deps.instances.save(&current).await?;

@@ -68,7 +68,8 @@ pub struct UpdatedPackwiz {
 /// Re-reads the pack from the location stored in the instance origin. Only
 /// pack files that are still intact are replaced or removed, preserved files
 /// are never replaced, and the instance's game version, loader and origin
-/// version follow the pack.
+/// version follow the pack (a newer loader the player moved to is kept while the pack
+/// stays on the same game version and loader, see `Instance::follow_pack`).
 pub async fn update_packwiz<I, W, L, D, F, P, M, R>(
     id: &InstanceId,
     deps: &UpdatePackwizDeps<'_, I, W, L, D, F, P, M>,
@@ -109,8 +110,10 @@ where
     // Re-read: the player may have edited the settings during the sync.
     let mut instance = deps.instances.get(&instance.id).await?;
     let before = instance.clone();
-    instance.game_version = contents.pack.game_version.clone();
-    instance.loader = contents.pack.loader.clone();
+    instance.follow_pack(
+        contents.pack.game_version.clone(),
+        contents.pack.loader.clone(),
+    );
     instance.origin = packwiz_origin(&location, &contents.pack);
     if instance != before {
         deps.instances.save(&instance).await?;
@@ -243,6 +246,38 @@ mod tests {
             files: file_deps(world, downloader),
         };
         update_packwiz(&id(), &deps, &RecordingReporter::default(), cancel).await
+    }
+
+    #[tokio::test]
+    async fn a_sync_keeps_the_newer_loader_the_player_moved_to_until_the_pack_moves_on() {
+        use crate::domain::loader::{LoaderKind, LoaderVersion};
+        let world = World::new(vec![]);
+        install_v1(&world).await;
+        let mut instance = world.instances.get(&id()).await.unwrap();
+        let upgraded = LoaderSpec::new(
+            LoaderKind::Fabric,
+            Some(LoaderVersion::parse("0.19.5").unwrap()),
+        )
+        .unwrap();
+        instance.loader = upgraded.clone();
+        world.instances.save(&instance).await.unwrap();
+
+        let (source, downloader) = v1();
+        let same_pack = update(&world, &source, &downloader, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(same_pack.instance.loader, upgraded);
+        assert_eq!(world.instances.get(&id()).await.unwrap().loader, upgraded);
+
+        // A new Minecraft version: the pack's loader wins again.
+        let (source, downloader) = v2();
+        let moved_on = update(&world, &source, &downloader, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            moved_on.instance.loader.version().unwrap().as_str(),
+            "0.16.5"
+        );
     }
 
     #[tokio::test]

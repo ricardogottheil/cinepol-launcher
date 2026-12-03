@@ -84,7 +84,8 @@ pub struct UpdateModpackDeps<'a, I, C, A, D, F, P, M> {
 
 /// Only pack files that are still intact are replaced or removed; mods the
 /// player added and configs the player changed are kept. The instance's game
-/// version, loader and origin follow the new pack.
+/// version, loader and origin follow the new pack (a newer loader the player moved to is kept while the pack
+/// stays on the same game version and loader, see `Instance::follow_pack`).
 ///
 /// Updating a catalog instance from a local file turns it into a
 /// [`InstanceOrigin::Custom`] one: its files no longer match a catalog
@@ -196,8 +197,7 @@ where
     // Re-read: the player may have edited the settings during the sync.
     let mut instance = deps.instances.get(&instance.id).await?;
     let before = instance.clone();
-    instance.game_version = index.game_version;
-    instance.loader = index.loader;
+    instance.follow_pack(index.game_version, index.loader);
     instance.origin = origin;
     if instance != before {
         deps.instances.save(&instance).await?;
