@@ -23,8 +23,14 @@ Fabric Loader 0.19.3.
 ## Decision
 
 - **Read the requirement from the jar.** A `ModJarInspector` port reads the
-  `fabricloader` and `quilt_loader` requirements of a jar (size-capped
-  metadata files, both when a jar ships both, nested jars not opened). `LoaderRequirement` evaluates
+  `fabricloader` and `quilt_loader` requirements of a jar, and the required
+  `forge` / `neoforge` dependencies of `META-INF/mods.toml` and
+  `META-INF/neoforge.mods.toml` (size-capped metadata files, every one a jar
+  ships, nested jars not opened). Raw control characters inside JSON strings
+  are accepted, as Fabric accepts them (Entity Model Features ships a raw
+  line break). Maven version ranges (`[47,)`, `(,48)`, `[1,2),[3,)`) become
+  predicates; a bare version only recommends one and accepts any, and a
+  server-only dependency is ignored. `LoaderRequirement` evaluates
   them with Fabric's predicate syntax: alternatives (a JSON list) where one
   must hold, each a set of space-separated predicates (`>=`, `<=`, `>`, `<`,
   `=`, `^`, `~`, `x` wildcards, `*`). Versions compare like the loader
@@ -61,7 +67,7 @@ Fabric Loader 0.19.3.
   of a game that refuses to start.
 - The CINEPOL pack can stay behind the loader a player needs; the pack still
   takes over when it moves on.
-- Forge and NeoForge `mods.toml` version ranges are not read yet; those
-  loaders keep failing at game start as before.
+- Forge and NeoForge requirements are read from the ranges the jars
+  declare; a range with an unresolved placeholder (`${...}`) is ignored.
 - Launching reads the metadata of every enabled jar, a few kilobytes each,
   before the game starts.
